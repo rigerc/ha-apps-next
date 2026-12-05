@@ -59,6 +59,11 @@ profile navidrome flags=(attach_disconnected,mediate_deleted) {
   /config/ r,
   /config/** r,
 
+  # A database migrated from a standalone install still records upstream's
+  # /music library path, which does not exist here. Refuse it quietly.
+  deny /music/ r,
+  deny /music/** r,
+
   # Music libraries are mounted read-only.
   /media/ r,
   /media/** r,

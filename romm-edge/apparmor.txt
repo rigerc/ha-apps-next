@@ -44,6 +44,8 @@ profile romm-edge flags=(attach_disconnected,mediate_deleted) {
   /run.sh rix,
   /run/ rw,
   /run/** rwkl,
+  # s6-overlay copies its init and supervision binaries below /run at start.
+  /run/{s6,s6-rc*,service}/** ix,
   /sbin/** rix,
   /src/.venv/** rmix,
   /sys/devices/system/clocksource/clocksource0/current_clocksource r,
