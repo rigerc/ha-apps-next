@@ -1,0 +1,252 @@
+name: Build app
+
+# Shared pipeline for every app in this repository. Each app keeps a small
+# publish-<slug>.yaml caller that sets its path filters and run name.
+#
+# The app directory is the single source of truth: architectures, version,
+# image name, and labels are read from <slug>/config.yaml, and the remaining
+# files are checked for consistency with it.
+#
+# Images are pushed only on a push to master, and only when the version in
+# config.yaml has not been published yet, so a released tag is never rebuilt
+# in place. Every other run still validates, smoke-tests, and builds.
+
+on:
+  workflow_call:
+    inputs:
+      slug:
+        description: App directory and slug, for example "romm".
+        required: true
+        type: string
+
+env:
+  REGISTRY_PREFIX: "ghcr.io/${{ github.repository_owner }}"
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Validate and prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      architectures: ${{ steps.app.outputs.architectures }}
+      image-name: ${{ steps.app.outputs.image-name }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      publish: ${{ steps.published.outputs.publish }}
+      version: ${{ steps.normalize.outputs.version }}
+      name: ${{ steps.normalize.outputs.name }}
+      description: ${{ steps.normalize.outputs.description }}
+      url: ${{ steps.normalize.outputs.url }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7.0.0
+
+      - name: Validate runtime, tests, metadata, and policy
+        id: app
+        shell: bash
+        env:
+          APP: ${{ inputs.slug }}
+        run: |
+          set -euo pipefail
+          scripts=("${APP}/run.sh" "${APP}/tests/smoke.sh" "${APP}/tests/local-apparmor.sh")
+          shellcheck "${scripts[@]}"
+          bash -n "${scripts[@]}"
+          while IFS= read -r -d '' module; do
+            python3 -m py_compile "${module}"
+          done < <(find "${APP}/tests" -name '*.py' -print0)
+
+          test ! -e "${APP}/build.yaml"
+          if grep --line-number --fixed-strings "BUILD_FROM" "${APP}/Dockerfile" "${APP}/config.yaml"; then
+            echo "::error::${APP} must build from its pinned upstream image, not BUILD_FROM"
+            exit 1
+          fi
+          ruby -ryaml -e 'ARGV.each { |file| YAML.load_file(file) }' \
+            "${APP}/config.yaml" "${APP}/translations/en.yaml"
+          jq empty "${APP}/tests/options-default.json" "${APP}/tests/options-full.json"
+
+          if ! command -v apparmor_parser >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends apparmor
+          fi
+          apparmor_parser --skip-cache --preprocess "${APP}/apparmor.txt" >/dev/null
+          grep -Eq "^profile ${APP}[[:space:]]" "${APP}/apparmor.txt"
+
+          # Every place that repeats the version must agree with config.yaml.
+          # The app version is the upstream version plus a -N revision.
+          version="$(ruby -ryaml -e 'print YAML.load_file(ARGV[0]).fetch("version")' "${APP}/config.yaml")"
+          upstream="${version%-*}"
+          [[ "${upstream}" != "${version}" ]] || {
+            echo "::error file=${APP}/config.yaml::version ${version} lacks a -N revision suffix"
+            exit 1
+          }
+          image_name="ha-addon-${APP}"
+          grep -Fqx "image: ${REGISTRY_PREFIX}/${image_name}" "${APP}/config.yaml"
+          grep -Fqx "ARG BUILD_VERSION=\"${version}\"" "${APP}/Dockerfile"
+          grep -Eq "^ARG [A-Z_]+_VERSION=\"${upstream//./\\.}\"$" "${APP}/Dockerfile"
+          grep -F 'Starting ' "${APP}/run.sh" | grep -Fq " ${upstream}"
+          grep -Fqx "## ${version}" "${APP}/CHANGELOG.md"
+
+          architectures="$(ruby -ryaml -rjson -e 'print JSON.generate(YAML.load_file(ARGV[0]).fetch("arch"))' "${APP}/config.yaml")"
+          {
+            echo "architectures=${architectures}"
+            echo "image-name=${image_name}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Read app metadata
+        id: info
+        uses: home-assistant/actions/helpers/info@a7c616ce81ccda50150bf1595786c71b1883fabb
+        with:
+          path: "./${{ inputs.slug }}"
+
+      - name: Normalize app metadata
+        id: normalize
+        shell: bash
+        # Pass the values through the environment so names containing shell
+        # syntax, such as parentheses, are never parsed as code.
+        env:
+          INFO_VERSION: ${{ steps.info.outputs.version }}
+          INFO_NAME: ${{ steps.info.outputs.name }}
+          INFO_DESCRIPTION: ${{ steps.info.outputs.description }}
+          INFO_URL: ${{ steps.info.outputs.url }}
+        run: |
+          set -euo pipefail
+          for key in version name description url; do
+            variable="INFO_${key^^}"
+            value="${!variable}"
+            value="${value#\"}"
+            value="${value%\"}"
+            printf '%s=%s\n' "${key}" "${value}" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Check whether this version is already published
+        id: published
+        shell: bash
+        env:
+          IMAGE: ${{ env.REGISTRY_PREFIX }}/${{ steps.app.outputs.image-name }}
+          VERSION: ${{ steps.normalize.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" != "push" ]]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s' "${REGISTRY_TOKEN}" |
+            docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin >/dev/null
+          if docker buildx imagetools inspect "${IMAGE}:${VERSION}" >/dev/null 2>&1; then
+            echo "::notice::${IMAGE}:${VERSION} is already published; bump the version in config.yaml to release changes."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare architecture matrix
+        id: matrix
+        uses: home-assistant/builder/actions/prepare-multi-arch-matrix@2026.06.0
+        with:
+          architectures: ${{ steps.app.outputs.architectures }}
+          image-name: ${{ steps.app.outputs.image-name }}
+          registry-prefix: ${{ env.REGISTRY_PREFIX }}
+
+  smoke:
+    name: Smoke-test amd64 image
+    needs: prepare
+    runs-on: ubuntu-latest
+    env:
+      APP: ${{ inputs.slug }}
+      LOCAL_IMAGE: local/${{ needs.prepare.outputs.image-name }}:${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7.0.0
+
+      - name: Build local amd64 image
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+          BUILD_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          docker build \
+            --build-arg BUILD_ARCH=amd64 \
+            --build-arg "BUILD_COMMIT=${BUILD_COMMIT}" \
+            --build-arg "BUILD_VERSION=${BUILD_VERSION}" \
+            --tag "${LOCAL_IMAGE}" \
+            "${APP}"
+
+      - name: Run smoke and upgrade suite
+        run: '"${APP}/tests/smoke.sh" "${LOCAL_IMAGE}"'
+
+      - name: Install AppArmor test tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apparmor
+
+      - name: Run enforced AppArmor suite
+        run: '"${APP}/tests/local-apparmor.sh" "${LOCAL_IMAGE}"'
+
+  build:
+    name: Build ${{ matrix.arch }} image
+    needs:
+      - prepare
+      - smoke
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Build native architecture image
+        uses: home-assistant/builder/actions/build-image@2026.06.0
+        with:
+          arch: ${{ matrix.arch }}
+          build-args: |
+            BUILD_COMMIT=${{ github.sha }}
+          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
+          context: "./${{ inputs.slug }}"
+          image: ${{ matrix.image }}
+          image-tags: |
+            ${{ needs.prepare.outputs.version }}
+            latest
+          labels: |
+            io.hass.type=app
+            io.hass.name=${{ needs.prepare.outputs.name }}
+            io.hass.description=${{ needs.prepare.outputs.description }}
+            io.hass.url=${{ needs.prepare.outputs.url }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cosign: "true"
+          push: ${{ needs.prepare.outputs.publish == 'true' }}
+          version: ${{ needs.prepare.outputs.version }}
+
+  manifest:
+    name: Publish signed multi-architecture manifest
+    needs:
+      - prepare
+      - build
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      packages: write
+    steps:
+      - name: Publish generic multi-architecture manifest
+        uses: home-assistant/builder/actions/publish-multi-arch-manifest@2026.06.0
+        with:
+          architectures: ${{ needs.prepare.outputs.architectures }}
+          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
+          cosign: "true"
+          image-name: ${{ needs.prepare.outputs.image-name }}
+          image-tags: |
+            ${{ needs.prepare.outputs.version }}
+            latest
+          registry-prefix: ${{ env.REGISTRY_PREFIX }}

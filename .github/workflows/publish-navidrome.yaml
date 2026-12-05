@@ -5,187 +5,28 @@ on:
     branches:
       - master
     paths:
+      - ".github/workflows/build-app.yaml"
       - ".github/workflows/publish-navidrome.yaml"
       - "navidrome/**"
   push:
     branches:
       - master
     paths:
+      - ".github/workflows/build-app.yaml"
       - ".github/workflows/publish-navidrome.yaml"
       - "navidrome/**"
   workflow_dispatch:
-
-env:
-  ARCHITECTURES: '["amd64", "aarch64"]'
-  IMAGE_NAME: "ha-addon-navidrome"
-  REGISTRY_PREFIX: "ghcr.io/rigerc"
 
 permissions:
   contents: read
 
 jobs:
-  prepare:
-    name: Validate and prepare
-    runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
-      version: ${{ steps.normalize.outputs.version }}
-      name: ${{ steps.normalize.outputs.name }}
-      description: ${{ steps.normalize.outputs.description }}
-      url: ${{ steps.normalize.outputs.url }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v7.0.0
-
-      - name: Validate runtime, tests, metadata, and policy
-        shell: bash
-        run: |
-          set -euo pipefail
-          shellcheck navidrome/run.sh navidrome/tests/smoke.sh navidrome/tests/local-apparmor.sh
-          bash -n navidrome/run.sh navidrome/tests/smoke.sh navidrome/tests/local-apparmor.sh
-          test ! -e navidrome/build.yaml
-          ! grep -R --line-number --fixed-strings "BUILD_FROM" navidrome/Dockerfile navidrome/config.yaml
-          ruby -e 'require "yaml"; YAML.load_file("navidrome/config.yaml"); YAML.load_file("navidrome/translations/en.yaml")'
-          jq empty navidrome/tests/options-default.json navidrome/tests/options-full.json
-          if ! command -v apparmor_parser >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends apparmor
-          fi
-          apparmor_parser --skip-cache --preprocess navidrome/apparmor.txt >/dev/null
-          version="$(awk '$1 == "version:" {print $2; exit}' navidrome/config.yaml)"
-          test "${version}" = "0.65.0-1"
-          grep -Fqx 'image: ghcr.io/rigerc/ha-addon-navidrome' navidrome/config.yaml
-          grep -Fq 'ARG NAVIDROME_VERSION="0.65.0"' navidrome/Dockerfile
-          grep -Fq 'ARG BUILD_VERSION="0.65.0-1"' navidrome/Dockerfile
-          grep -Fq 'Starting Navidrome 0.65.0' navidrome/run.sh
-          grep -Fq '## 0.65.0-1' navidrome/CHANGELOG.md
-
-      - name: Read app metadata
-        id: info
-        uses: home-assistant/actions/helpers/info@a7c616ce81ccda50150bf1595786c71b1883fabb
-        with:
-          path: "./navidrome"
-
-      - name: Normalize app metadata
-        id: normalize
-        shell: bash
-        # Pass the values through the environment so names containing shell
-        # syntax, such as parentheses, are never parsed as code.
-        env:
-          INFO_VERSION: ${{ steps.info.outputs.version }}
-          INFO_NAME: ${{ steps.info.outputs.name }}
-          INFO_DESCRIPTION: ${{ steps.info.outputs.description }}
-          INFO_URL: ${{ steps.info.outputs.url }}
-        run: |
-          set -euo pipefail
-          for key in version name description url; do
-            variable="INFO_${key^^}"
-            value="${!variable}"
-            value="${value#\"}"
-            value="${value%\"}"
-            printf '%s=%s\n' "${key}" "${value}" >> "$GITHUB_OUTPUT"
-          done
-
-      - name: Prepare architecture matrix
-        id: matrix
-        uses: home-assistant/builder/actions/prepare-multi-arch-matrix@2026.06.0
-        with:
-          architectures: ${{ env.ARCHITECTURES }}
-          image-name: ${{ env.IMAGE_NAME }}
-          registry-prefix: ${{ env.REGISTRY_PREFIX }}
-
-  smoke:
-    name: Smoke-test amd64 image
-    needs: prepare
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v7.0.0
-
-      - name: Build local amd64 image
-        run: |
-          docker build \
-            --build-arg BUILD_ARCH=amd64 \
-            --build-arg BUILD_COMMIT=${{ github.sha }} \
-            --build-arg BUILD_VERSION=${{ needs.prepare.outputs.version }} \
-            --tag local/ha-addon-navidrome:${{ needs.prepare.outputs.version }} \
-            navidrome
-
-      - name: Run smoke and migration suite
-        run: |
-          navidrome/tests/smoke.sh \
-            local/ha-addon-navidrome:${{ needs.prepare.outputs.version }}
-
-      - name: Install AppArmor test tooling
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends apparmor
-
-      - name: Run enforced AppArmor suite
-        run: |
-          navidrome/tests/local-apparmor.sh \
-            local/ha-addon-navidrome:${{ needs.prepare.outputs.version }}
-
-  build:
-    name: Build ${{ matrix.arch }} image
-    needs:
-      - prepare
-      - smoke
-    runs-on: ${{ matrix.os }}
+  app:
+    name: Navidrome
+    uses: ./.github/workflows/build-app.yaml
     permissions:
       contents: read
       id-token: write
       packages: write
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v7.0.0
-        with:
-          persist-credentials: false
-
-      - name: Build native architecture image
-        uses: home-assistant/builder/actions/build-image@2026.06.0
-        with:
-          arch: ${{ matrix.arch }}
-          build-args: |
-            BUILD_COMMIT=${{ github.sha }}
-          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
-          context: "./navidrome"
-          image: ${{ matrix.image }}
-          image-tags: |
-            ${{ needs.prepare.outputs.version }}
-            latest
-          labels: |
-            io.hass.type=app
-            io.hass.name=${{ needs.prepare.outputs.name }}
-            io.hass.description=${{ needs.prepare.outputs.description }}
-            io.hass.url=${{ needs.prepare.outputs.url }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          cosign: "true"
-          push: ${{ github.event_name == 'push' }}
-          version: ${{ needs.prepare.outputs.version }}
-
-  manifest:
-    name: Publish signed multi-architecture manifest
-    needs:
-      - prepare
-      - build
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      packages: write
-    steps:
-      - name: Publish generic multi-architecture manifest
-        uses: home-assistant/builder/actions/publish-multi-arch-manifest@2026.06.0
-        with:
-          architectures: ${{ env.ARCHITECTURES }}
-          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
-          cosign: "true"
-          image-name: ${{ env.IMAGE_NAME }}
-          image-tags: |
-            ${{ needs.prepare.outputs.version }}
-            latest
-          registry-prefix: ${{ env.REGISTRY_PREFIX }}
+    with:
+      slug: navidrome
