@@ -1,0 +1,7 @@
+{
+  "music_folder": "/media/music",
+  "log_level": "info",
+  "scan_on_startup": true,
+  "watch_music_folder": true,
+  "enable_insights_collector": false
+}

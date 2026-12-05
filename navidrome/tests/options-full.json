@@ -1,0 +1,11 @@
+{
+  "music_folder": "/share/navidrome-smoke/library/",
+  "log_level": "debug",
+  "scan_on_startup": false,
+  "watch_music_folder": false,
+  "scan_schedule": "@every 12h",
+  "base_url": "/navidrome",
+  "enable_insights_collector": false,
+  "lastfm_api_key": "smoke-lastfm-key-must-not-leak",
+  "lastfm_secret": "smoke-lastfm-secret-must-not-leak"
+}

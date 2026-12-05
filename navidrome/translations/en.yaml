@@ -1,0 +1,35 @@
+configuration:
+  music_folder:
+    name: Music folder
+    description: >-
+      Directory below /media or /share used as the default music library.
+  log_level:
+    name: Log level
+    description: Navidrome runtime logging level.
+  scan_on_startup:
+    name: Scan on startup
+    description: Scan the music library each time the app starts.
+  watch_music_folder:
+    name: Watch for changes
+    description: Rescan automatically when files in the library change.
+  scan_schedule:
+    name: Scan schedule
+    description: >-
+      Optional cron expression or interval such as "@every 6h" for periodic
+      library scans.
+  base_url:
+    name: Base URL
+    description: >-
+      Optional path such as /music, or a full public URL, used when Navidrome
+      is served behind a reverse proxy.
+  enable_insights_collector:
+    name: Anonymous usage statistics
+    description: Send anonymous usage statistics to the Navidrome project.
+  lastfm_api_key:
+    name: Last.fm API key
+    description: Optional Last.fm API key for scrobbling and artist metadata.
+  lastfm_secret:
+    name: Last.fm shared secret
+    description: Optional Last.fm shared secret matching the API key.
+network:
+  4533/tcp: Navidrome web interface and Subsonic API
