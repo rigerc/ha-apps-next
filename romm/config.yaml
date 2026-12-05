@@ -1,5 +1,5 @@
 name: RomM
-version: 5.1.0-1
+version: 5.4.1-1
 slug: romm
 description: Self-hosted ROM manager and player for Home Assistant
 url: https://github.com/rigerc/ha-apps-next
@@ -36,7 +36,12 @@ options:
   session_secure_cookie: false
   disable_emulator_js: false
   disable_ruffle_rs: false
+  disable_jsdos: false
+  disable_pico8: false
+  disable_easyrpg: false
   hasheous_api_enabled: true
+  web_server_concurrency: 2
+  scan_workers: 2
 schema:
   storage_path: str
   database_name: "match(^[A-Za-z0-9_]+$)"
@@ -50,7 +55,12 @@ schema:
   session_secure_cookie: bool
   disable_emulator_js: bool
   disable_ruffle_rs: bool
+  disable_jsdos: bool
+  disable_pico8: bool
+  disable_easyrpg: bool
   hasheous_api_enabled: bool
+  web_server_concurrency: "int(1,8)"
+  scan_workers: "int(1,8)"
   igdb_client_id: "str?"
   igdb_client_secret: "password?"
   screenscraper_user: "str?"

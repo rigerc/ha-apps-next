@@ -18,5 +18,10 @@
   "screenscraper_password": "smoke-screenscraper-secret-must-not-leak",
   "retroachievements_api_key": "smoke-ra-secret-must-not-leak",
   "steamgriddb_api_key": "smoke-sgdb-secret-must-not-leak",
-  "mobygames_api_key": "smoke-moby-secret-must-not-leak"
+  "mobygames_api_key": "smoke-moby-secret-must-not-leak",
+  "disable_jsdos": true,
+  "disable_pico8": true,
+  "disable_easyrpg": true,
+  "web_server_concurrency": 3,
+  "scan_workers": 1
 }

@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.4.1-1
+
+- Update the packaged upstream release to RomM 5.4.1, including the 5.2,
+  5.3, and 5.4 feature releases.
+- RomM no longer auto-detects a `{platform}/roms` library layout. When an
+  existing library uses it, the app declares the layout in `config.yml`
+  automatically and keeps the previous file as `config.yml.bak`.
+- Add `web_server_concurrency` and `scan_workers` options. Both default to
+  `2` instead of upstream's `4` to limit memory use on smaller systems.
+- Add options to disable the js-dos, PICO-8, and EasyRPG browser players.
+- The first start runs long database migrations that can take 15 to 20
+  minutes on large libraries. Create a full Home Assistant backup first,
+  disable the app watchdog during the upgrade, and do not stop the app while
+  migrations run.
+- Cross-origin browser requests are now denied unless explicitly allowed, and
+  forwarded client addresses are trusted only from private networks.
+
 ## 5.1.0-1
 
 - Update the packaged upstream release to RomM 5.1.0.

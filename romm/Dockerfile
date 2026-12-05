@@ -1,10 +1,8 @@
-ARG ROMM_VERSION="5.1.0"
-FROM ghcr.io/rommapp/romm:${ROMM_VERSION}@sha256:ce9d86ab531e09fede45d00f426e3bf2d1f5dd14846f94d6360d77a92a413028
+ARG ROMM_VERSION="5.4.1"
+FROM ghcr.io/rommapp/romm:${ROMM_VERSION}@sha256:8677fb7b81b1d3db20b849e989a1dadc2a11159e51eb34a2acdcb01102274edf
 
 ARG BUILD_ARCH
-ARG BUILD_VERSION="5.1.0-1"
-
-ENV GUNICORN_CMD_ARGS="--no-control-socket"
+ARG BUILD_VERSION="5.4.1-1"
 
 RUN \
   apk add --no-cache \

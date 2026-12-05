@@ -14,6 +14,8 @@ readonly DEFAULT_STORAGE_PATH="/share/romm"
 readonly DEFAULT_DATABASE_NAME="romm"
 readonly DEFAULT_LOG_LEVEL="INFO"
 readonly DEFAULT_RESCAN_CRON="0 3 * * *"
+readonly DEFAULT_WEB_SERVER_CONCURRENCY=2
+readonly DEFAULT_SCAN_WORKERS=2
 readonly SERVICE_RETRIES=60
 readonly DATABASE_RETRIES=60
 
@@ -62,6 +64,26 @@ option_bool() {
       $default_value
     end' \
     "${OPTIONS_FILE}"
+}
+
+option_int() {
+  local key="$1"
+  local default_value="$2"
+  local minimum="$3"
+  local maximum="$4"
+
+  jq -er \
+    --arg key "${key}" \
+    --argjson default_value "${default_value}" \
+    --argjson minimum "${minimum}" \
+    --argjson maximum "${maximum}" \
+    'if has($key) and .[$key] != null then .[$key] else $default_value end
+    | if type == "number" and . == floor
+        and . >= $minimum and . <= $maximum
+      then tostring
+      else error("out of range")
+      end' \
+    "${OPTIONS_FILE}" 2>/dev/null
 }
 
 optional_string() {
@@ -155,6 +177,100 @@ create_auth_secret() {
   chmod 0600 "${SECRET_FILE}"
 }
 
+# RomM 5.3+ no longer auto-detects a `{platform}/roms` library and refuses to
+# start until the layout is declared. Libraries created by earlier app versions
+# relied on that detection, so declare it for them before RomM starts. The
+# file is only rewritten when it holds the empty placeholder this app creates,
+# or extended when it has no `filesystem` section; anything else is left for
+# the user, with RomM's own error explaining the required change.
+declare_library_structure() {
+  local config_file="$1"
+  local library_path="$2"
+
+  python3 - "${config_file}" "${library_path}" <<'PY'
+import glob
+import os
+import shutil
+import sys
+
+import yaml
+
+config_file, library_path = sys.argv[1:]
+TEMPLATE = (
+    "filesystem:\n"
+    "  structure:\n"
+    '    default: "{platform}/roms/{game}"\n'
+    '    firmware: "{platform}/bios"\n'
+)
+
+
+def log(message):
+    print(f"[romm] {message}", flush=True)
+
+
+# Mirror RomM's detection: a root-level `roms` folder means the default
+# layout, and only `<platform>/roms` folders mean the platform-first layout.
+if os.path.isdir(os.path.join(library_path, "roms")):
+    sys.exit(0)
+if not any(
+    os.path.isdir(path)
+    for path in glob.iglob(os.path.join(glob.escape(library_path), "*", "roms"))
+):
+    sys.exit(0)
+
+with open(config_file, encoding="utf-8") as handle:
+    original = handle.read()
+try:
+    config = yaml.safe_load(original) or {}
+except yaml.YAMLError:
+    sys.exit(0)  # RomM reports the syntax error itself.
+if not isinstance(config, dict):
+    sys.exit(0)
+
+filesystem = config.get("filesystem")
+if isinstance(filesystem, dict):
+    if {"roms_folder", "firmware_folder"} & filesystem.keys():
+        sys.exit(0)  # RomM migrates the retired keys itself.
+    structure = filesystem.get("structure")
+    if isinstance(structure, dict) and "default" in {
+        str(key).lower() for key in structure
+    }:
+        sys.exit(0)
+
+if original.strip() in ("", "{}"):
+    updated = TEMPLATE
+elif filesystem is None and not original.lstrip().startswith("{"):
+    updated = original.rstrip("\n") + "\n\n" + TEMPLATE
+else:
+    log(
+        "WARNING: the library uses the {platform}/roms layout, but "
+        "config.yml already has a filesystem section. Add "
+        'filesystem.structure.default: "{platform}/roms/{game}" and '
+        'filesystem.structure.firmware: "{platform}/bios" to it.'
+    )
+    sys.exit(0)
+
+reparsed = yaml.safe_load(updated)
+if reparsed.get("filesystem", {}).get("structure", {}).get("default") != (
+    "{platform}/roms/{game}"
+):
+    log("WARNING: unable to declare the library layout in config.yml")
+    sys.exit(0)
+
+backup = f"{config_file}.bak"
+shutil.copy2(config_file, backup)
+temporary = f"{config_file}.tmp"
+with open(temporary, "w", encoding="utf-8") as handle:
+    handle.write(updated)
+shutil.copymode(config_file, temporary)
+os.replace(temporary, config_file)
+log(
+    "Declared the existing {platform}/roms library layout in config.yml "
+    f"for RomM 5.3+; the previous file was saved as {backup}"
+)
+PY
+}
+
 export_optional_secret() {
   local option_name="$1"
   local environment_name="$2"
@@ -205,6 +321,14 @@ main() {
     fail "database_name may contain only letters, numbers, and underscores"
   fi
 
+  WEB_SERVER_CONCURRENCY="$(
+    option_int "web_server_concurrency" \
+      "${DEFAULT_WEB_SERVER_CONCURRENCY}" 1 8
+  )" || fail "web_server_concurrency must be a whole number from 1 to 8"
+  SCAN_WORKERS="$(
+    option_int "scan_workers" "${DEFAULT_SCAN_WORKERS}" 1 8
+  )" || fail "scan_workers must be a whole number from 1 to 8"
+
   mysql_response="$(wait_for_mysql_service)" \
     || fail "The Home Assistant MariaDB service is unavailable"
   db_host="$(service_field "${mysql_response}" "host")"
@@ -245,6 +369,9 @@ main() {
   if [[ ! -f "${storage_path}/config/config.yml" ]]; then
     printf '{}\n' >"${storage_path}/config/config.yml"
   fi
+  declare_library_structure \
+    "${storage_path}/config/config.yml" \
+    "${storage_path}/library"
 
   create_auth_secret
 
@@ -266,6 +393,9 @@ main() {
   )"
   DISABLE_EMULATOR_JS="$(option_bool "disable_emulator_js" false)"
   DISABLE_RUFFLE_RS="$(option_bool "disable_ruffle_rs" false)"
+  DISABLE_JSDOS="$(option_bool "disable_jsdos" false)"
+  DISABLE_PICO8="$(option_bool "disable_pico8" false)"
+  DISABLE_EASYRPG="$(option_bool "disable_easyrpg" false)"
   HASHEOUS_API_ENABLED="$(option_bool "hasheous_api_enabled" true)"
 
   export DB_HOST="${db_host}"
@@ -286,7 +416,12 @@ main() {
   export ROMM_SESSION_SECURE_COOKIE
   export DISABLE_EMULATOR_JS
   export DISABLE_RUFFLE_RS
+  export DISABLE_JSDOS
+  export DISABLE_PICO8
+  export DISABLE_EASYRPG
   export HASHEOUS_API_ENABLED
+  export WEB_SERVER_CONCURRENCY
+  export SCAN_WORKERS
 
   base_url="$(optional_string "base_url")"
   if [[ -n "${base_url}" ]]; then
@@ -306,7 +441,7 @@ main() {
   cleanup
   trap - EXIT
 
-  log "Starting RomM 5.1.0"
+  log "Starting RomM 5.4.1"
   exec /docker-entrypoint.sh /init
 }
 

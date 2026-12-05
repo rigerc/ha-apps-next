@@ -5,7 +5,7 @@
 RomM is a self-hosted ROM manager and player with library scanning, metadata
 downloads, artwork management, browser-based play, and a responsive web UI.
 
-This app runs the full RomM 5.1.0 image. It discovers the Home Assistant
+This app runs the full RomM 5.4.1 image. It discovers the Home Assistant
 MariaDB service automatically and keeps RomM files under `/share/romm` by
 default.
 
@@ -42,6 +42,12 @@ The authentication secret and embedded Valkey data are stored privately under
 ordinary app restarts.
 
 See RomM's folder-structure documentation before populating `library`.
+RomM uses the `roms/{platform}/{game}` layout unless `config.yml` declares
+another one under `filesystem.structure`. When the app finds an existing
+`{platform}/roms` library without a declared layout, it adds the matching
+declaration to `config.yml` before RomM starts and keeps the previous file as
+`config.yml.bak`. A `config.yml` that already has a `filesystem` section is
+never rewritten; the log then explains what to add.
 
 ## Configuration
 
@@ -96,6 +102,21 @@ Default: `false`
 - `disable_emulator_js` disables EmulatorJS browser playback.
 - `disable_ruffle_rs` disables Ruffle browser playback.
 
+### Browser players
+
+- `disable_jsdos` disables the js-dos DOS player.
+- `disable_pico8` disables the PICO-8 player.
+- `disable_easyrpg` disables the EasyRPG player.
+
+### Performance
+
+- `web_server_concurrency` sets the number of API worker processes.
+- `scan_workers` sets the number of parallel library scan workers.
+
+Both accept `1` to `8` and default to `2`. Upstream defaults to `4` for each,
+which needs noticeably more memory. Raise them on hosts with spare CPU and
+memory, or lower them on small single-board computers.
+
 ### Metadata providers
 
 `hasheous_api_enabled` is enabled by default. These optional credentials can
@@ -136,13 +157,22 @@ For a consistent full restore, keep the RomM app data, `/share/romm`, and the
 MariaDB backup from the same Home Assistant backup.
 
 Before upgrading RomM, create a full Home Assistant backup and review the
-upstream RomM release notes. The first start after upgrading to 5.1.0 applies
-database migrations and may take substantially longer for large libraries. Do
-not interrupt it while migrations are running.
+upstream RomM release notes. The first start after upgrading to 5.4.1 applies
+database migrations that rewrite the games table and can take 15 to 20
+minutes for large libraries. Turn off the app's **Watchdog** toggle for the
+first start so Home Assistant does not restart RomM before the web interface
+is back, and do not stop the app while migrations are running.
 
 If a reverse proxy or CDN caches responses, purge its cache once after the
 upgrade. A stale `index.html` can refer to frontend bundles that are no longer
 present in the new image.
+
+## Reverse proxies and other origins
+
+RomM trusts `X-Forwarded-For` only from loopback and private network
+addresses, which covers proxies running as Home Assistant apps or elsewhere on
+your local network. Cross-origin browser requests are denied, so a
+browser-based client hosted on a different origin cannot call the RomM API.
 
 ## Troubleshooting
 
@@ -152,5 +182,7 @@ present in the new image.
 - **Web UI does not open:** inspect the app log for migration errors, then check
   that the configured host port is available.
 - **Generated links use the wrong address:** set `base_url` to the public URL.
+- **RomM exits with a library layout error:** declare `filesystem.structure`
+  in `config.yml` as described in the log and the storage layout section.
 - **Blank or broken UI after upgrading:** purge the reverse proxy or CDN cache,
   then reload the browser.

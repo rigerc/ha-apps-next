@@ -4,8 +4,10 @@
 set -euo pipefail
 
 readonly IMAGE="${1:?usage: smoke.sh IMAGE}"
-readonly OLD_IMAGE="ghcr.io/rigerc/ha-addon-romm:5.0.0-5@sha256:\
-440d8e5855bcb3290b4c7ece85017f7c49f2284e823d4c37f6e0febdf17646e7"
+readonly OLD_IMAGE="ghcr.io/rigerc/ha-addon-romm:5.1.0-1@sha256:\
+d4d67c522a3f11aa95caeb6981219ee060e2123b48cb1701477fb9611e5fdd2e"
+readonly STRUCTURE_B_DEFAULT='default: "{platform}/roms/{game}"'
+readonly STRUCTURE_B_FIRMWARE='firmware: "{platform}/bios"'
 readonly MARIADB_IMAGE="mariadb:11.4.10@sha256:\
 3b4dfcc32247eb07adbebec0793afae2a8eafa6860ec523ee56af4d3dec42f7f"
 readonly SUPERVISOR_TOKEN="romm-smoke-supervisor-token"
@@ -352,7 +354,7 @@ AND TRIGGER_NAME IN (\
 
   revision="$(database_scalar "${database_name}" \
     'SELECT version_num FROM alembic_version;')"
-  [[ "${revision}" == "0103_roms_facets_provider_ids" ]]
+  [[ "${revision}" == "0153_play_permissions" ]]
   [[ "$(database_scalar "${database_name}" \
     'SELECT COUNT(*) FROM roms;')" == "3" ]]
   [[ "$(database_scalar "${database_name}" \
@@ -385,6 +387,34 @@ assert_no_secret_leaks() {
   fi
 }
 
+# Lay out a library as {platform}/roms, which RomM 5.3+ no longer detects.
+# An empty config argument lets the app create its own placeholder.
+prepare_structure_b_library() {
+  local share_dir="$1"
+  local config="$2"
+  local platform_dir="${share_dir}/romm/library/snes"
+
+  mkdir -p -- "${platform_dir}/roms" "${platform_dir}/bios" \
+    "${share_dir}/romm/config"
+  printf 'smoke rom\n' >"${platform_dir}/roms/Smoke Game.sfc"
+  if [[ -n "${config}" ]]; then
+    printf '%s' "${config}" >"${share_dir}/romm/config/config.yml"
+  fi
+  chmod -R a+rwX "${share_dir}/romm"
+}
+
+assert_structure_b_declared() {
+  local name="$1"
+  local config
+
+  config="$(docker exec "${name}" cat /share/romm/config/config.yml)"
+  if ! grep -Fq -- "${STRUCTURE_B_DEFAULT}" <<<"${config}" \
+    || ! grep -Fq -- "${STRUCTURE_B_FIRMWARE}" <<<"${config}"; then
+    printf '%s\n' "${config}" >&2
+    fail "library layout not declared"
+  fi
+}
+
 run_default_test() {
   local secret_hash
   local environment
@@ -394,13 +424,17 @@ run_default_test() {
     "${SCRIPT_DIR}/options-default.json" romm_smoke
   start_app "${DEFAULT_NAME}" "${IMAGE}" \
     "${DEFAULT_DATA_DIR}" "${DEFAULT_SHARE_DIR}"
-  wait_for_health "${DEFAULT_NAME}" 5.1.0
+  wait_for_health "${DEFAULT_NAME}" 5.4.1
   assert_profile "${DEFAULT_NAME}"
   assert_web_contract "${DEFAULT_NAME}"
   docker exec "${DEFAULT_NAME}" test -L /romm/library
   [[ "$(docker exec "${DEFAULT_NAME}" readlink /romm/library)" \
     == "/share/romm/library" ]]
-  docker exec "${DEFAULT_NAME}" test -f /share/romm/config/config.yml
+  [[ "$(docker exec "${DEFAULT_NAME}" cat /share/romm/config/config.yml)" \
+    == "{}" ]] || fail "a fresh install must keep the empty config.yml"
+  if docker exec "${DEFAULT_NAME}" test -e /share/romm/config/config.yml.bak; then
+    fail "a fresh install must not back up config.yml"
+  fi
   docker exec "${DEFAULT_NAME}" test -d /data/redis
   secret_hash="$(docker exec "${DEFAULT_NAME}" \
     sha256sum /data/romm_auth_secret_key)"
@@ -408,6 +442,9 @@ run_default_test() {
   assert_environment "${environment}" \
     ENABLE_SCHEDULED_CLEANUP_ORPHANED_RESOURCES=false
   assert_environment "${environment}" ROMM_SESSION_SECURE_COOKIE=false
+  assert_environment "${environment}" WEB_SERVER_CONCURRENCY=2
+  assert_environment "${environment}" SCAN_WORKERS=2
+  assert_environment "${environment}" DISABLE_JSDOS=false
   docker exec "${DEFAULT_NAME}" python3 -c '
 from redis import Redis
 
@@ -418,7 +455,7 @@ Redis(host="127.0.0.1").set("ha-smoke", "persisted")
   stop_cleanly "${DEFAULT_NAME}"
 
   docker start "${DEFAULT_NAME}" >/dev/null
-  wait_for_health "${DEFAULT_NAME}" 5.1.0
+  wait_for_health "${DEFAULT_NAME}" 5.4.1
   [[ "$(docker exec "${DEFAULT_NAME}" \
     sha256sum /data/romm_auth_secret_key)" == "${secret_hash}" ]]
   [[ "$(docker exec "${DEFAULT_NAME}" python3 -c '
@@ -438,9 +475,11 @@ run_full_options_test() {
   log "testing all Home Assistant option mappings"
   prepare_data_dir "${FULL_DATA_DIR}" "${FULL_SHARE_DIR}" \
     "${SCRIPT_DIR}/options-full.json" romm_full
+  prepare_structure_b_library "${FULL_SHARE_DIR}" \
+    $'# user settings\nexclude:\n  platforms:\n    - smoke-excluded\n'
   start_app "${FULL_NAME}" "${IMAGE}" \
     "${FULL_DATA_DIR}" "${FULL_SHARE_DIR}"
-  wait_for_health "${FULL_NAME}" 5.1.0
+  wait_for_health "${FULL_NAME}" 5.4.1
   environment="$(container_environment "${FULL_NAME}")"
   assert_environment "${environment}" ROMM_BASE_URL=https://romm.example.com
   assert_environment "${environment}" \
@@ -452,6 +491,18 @@ run_full_options_test() {
   assert_environment "${environment}" DISABLE_EMULATOR_JS=true
   assert_environment "${environment}" DISABLE_RUFFLE_RS=true
   assert_environment "${environment}" HASHEOUS_API_ENABLED=false
+  assert_environment "${environment}" DISABLE_JSDOS=true
+  assert_environment "${environment}" DISABLE_PICO8=true
+  assert_environment "${environment}" DISABLE_EASYRPG=true
+  assert_environment "${environment}" WEB_SERVER_CONCURRENCY=3
+  assert_environment "${environment}" SCAN_WORKERS=1
+  assert_structure_b_declared "${FULL_NAME}"
+  docker exec "${FULL_NAME}" grep -Fq '# user settings' \
+    /share/romm/config/config.yml \
+    || fail "user comments in config.yml were not preserved"
+  docker exec "${FULL_NAME}" grep -Fq 'smoke-excluded' \
+    /share/romm/config/config.yml \
+    || fail "user settings in config.yml were not preserved"
   assert_no_secret_leaks "${FULL_NAME}"
   stop_cleanly "${FULL_NAME}"
 }
@@ -459,12 +510,13 @@ run_full_options_test() {
 run_upgrade_test() {
   local old_secret_hash
 
-  log "testing the 5.0.0-5 to 5.1.0-1 database upgrade"
+  log "testing the 5.1.0-1 to 5.4.1-1 upgrade with a {platform}/roms library"
   prepare_data_dir "${UPGRADE_DATA_DIR}" "${UPGRADE_SHARE_DIR}" \
     "${SCRIPT_DIR}/options-default.json" romm_upgrade
+  prepare_structure_b_library "${UPGRADE_SHARE_DIR}" ""
   start_app "${OLD_UPGRADE_NAME}" "${OLD_IMAGE}" \
     "${UPGRADE_DATA_DIR}" "${UPGRADE_SHARE_DIR}"
-  wait_for_health "${OLD_UPGRADE_NAME}" 5.0.0
+  wait_for_health "${OLD_UPGRADE_NAME}" 5.1.0
   seed_old_database "${OLD_UPGRADE_NAME}"
   [[ "$(database_scalar romm_upgrade 'SELECT COUNT(*) FROM roms;')" \
     == "3" ]]
@@ -474,8 +526,11 @@ run_upgrade_test() {
 
   start_app "${UPGRADE_NAME}" "${IMAGE}" \
     "${UPGRADE_DATA_DIR}" "${UPGRADE_SHARE_DIR}"
-  wait_for_health "${UPGRADE_NAME}" 5.1.0
+  wait_for_health "${UPGRADE_NAME}" 5.4.1
   assert_profile "${UPGRADE_NAME}"
+  assert_structure_b_declared "${UPGRADE_NAME}"
+  [[ "$(docker exec "${UPGRADE_NAME}" cat /share/romm/config/config.yml.bak)" \
+    == "{}" ]] || fail "the previous config.yml was not backed up"
   assert_migrated_database romm_upgrade
   exercise_migrated_triggers "${UPGRADE_NAME}"
   [[ "$(database_scalar romm_upgrade 'SELECT COUNT(*) FROM roms;')" \

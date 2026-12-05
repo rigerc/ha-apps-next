@@ -35,6 +35,24 @@ configuration:
   disable_ruffle_rs:
     name: Disable Ruffle
     description: Disable in-browser Flash playback through Ruffle.
+  disable_jsdos:
+    name: Disable js-dos
+    description: Disable in-browser DOS gameplay through js-dos.
+  disable_pico8:
+    name: Disable PICO-8
+    description: Disable the in-browser PICO-8 player.
+  disable_easyrpg:
+    name: Disable EasyRPG
+    description: Disable the in-browser EasyRPG player.
+  web_server_concurrency:
+    name: Web server workers
+    description: >-
+      Number of API worker processes. Each one uses additional memory.
+  scan_workers:
+    name: Scan workers
+    description: >-
+      Number of parallel library scan workers. Higher values scan faster but
+      use more CPU and memory.
   hasheous_api_enabled:
     name: Enable Hasheous
     description: Use Hasheous as a metadata provider.

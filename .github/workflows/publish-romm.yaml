@@ -54,12 +54,12 @@ jobs:
           fi
           apparmor_parser --skip-cache --preprocess romm/apparmor.txt >/dev/null
           version="$(awk '$1 == "version:" {print $2; exit}' romm/config.yaml)"
-          test "${version}" = "5.1.0-1"
+          test "${version}" = "5.4.1-1"
           grep -Fqx 'image: ghcr.io/rigerc/ha-addon-romm' romm/config.yaml
-          grep -Fq 'ARG ROMM_VERSION="5.1.0"' romm/Dockerfile
-          grep -Fq 'ARG BUILD_VERSION="5.1.0-1"' romm/Dockerfile
-          grep -Fq 'Starting RomM 5.1.0' romm/run.sh
-          grep -Fq '## 5.1.0-1' romm/CHANGELOG.md
+          grep -Fq 'ARG ROMM_VERSION="5.4.1"' romm/Dockerfile
+          grep -Fq 'ARG BUILD_VERSION="5.4.1-1"' romm/Dockerfile
+          grep -Fq 'Starting RomM 5.4.1' romm/run.sh
+          grep -Fq '## 5.4.1-1' romm/CHANGELOG.md
 
       - name: Read app metadata
         id: info
