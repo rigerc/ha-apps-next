@@ -1,0 +1,81 @@
+configuration:
+  storage_path:
+    name: Storage path
+    description: Base directory below /share for the RomM library and data.
+  database_name:
+    name: Database name
+    description: MariaDB database created and used by RomM.
+  base_url:
+    name: Public base URL
+    description: Optional public URL used for generated links and redirects.
+  log_level:
+    name: Log level
+    description: Runtime logging level for RomM and its bundled services.
+  kiosk_mode:
+    name: Kiosk mode
+    description: Start RomM in read-only mode for public or display-only use.
+  enable_rescan_on_filesystem_change:
+    name: Rescan on file changes
+    description: Watch the library and rescan after filesystem changes.
+  enable_scheduled_rescan:
+    name: Scheduled rescan
+    description: Enable scheduled library rescans.
+  enable_scheduled_cleanup_orphaned_resources:
+    name: Scheduled resource cleanup
+    description: Enable scheduled cleanup of orphaned downloaded resources.
+  scheduled_rescan_cron:
+    name: Scheduled rescan cron
+    description: Cron expression used for scheduled library rescans.
+  session_secure_cookie:
+    name: Secure session cookies
+    description: Send session and CSRF cookies only over HTTPS.
+  disable_emulator_js:
+    name: Disable EmulatorJS
+    description: Disable in-browser gameplay through EmulatorJS.
+  disable_ruffle_rs:
+    name: Disable Ruffle
+    description: Disable in-browser Flash playback through Ruffle.
+  disable_jsdos:
+    name: Disable js-dos
+    description: Disable in-browser DOS gameplay through js-dos.
+  disable_pico8:
+    name: Disable PICO-8
+    description: Disable the in-browser PICO-8 player.
+  disable_easyrpg:
+    name: Disable EasyRPG
+    description: Disable the in-browser EasyRPG player.
+  web_server_concurrency:
+    name: Web server workers
+    description: >-
+      Number of API worker processes. Each one uses additional memory.
+  scan_workers:
+    name: Scan workers
+    description: >-
+      Number of parallel library scan workers. Higher values scan faster but
+      use more CPU and memory.
+  hasheous_api_enabled:
+    name: Enable Hasheous
+    description: Use Hasheous as a metadata provider.
+  igdb_client_id:
+    name: IGDB client ID
+    description: Optional IGDB API client ID.
+  igdb_client_secret:
+    name: IGDB client secret
+    description: Optional IGDB API client secret.
+  screenscraper_user:
+    name: ScreenScraper user
+    description: Optional ScreenScraper username.
+  screenscraper_password:
+    name: ScreenScraper password
+    description: Optional ScreenScraper password.
+  retroachievements_api_key:
+    name: RetroAchievements API key
+    description: Optional RetroAchievements API key.
+  steamgriddb_api_key:
+    name: SteamGridDB API key
+    description: Optional SteamGridDB API key.
+  mobygames_api_key:
+    name: MobyGames API key
+    description: Optional MobyGames API key.
+network:
+  8080/tcp: RomM edge web interface

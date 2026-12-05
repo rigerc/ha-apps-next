@@ -8,7 +8,7 @@ multi-architecture container images.
 ### RomM
 
 RomM is a self-hosted ROM manager and player. The app packages stable RomM
-5.0.0 with:
+5.4.1 with:
 
 - Browser-based EmulatorJS and Ruffle playback.
 - Automatic Home Assistant MariaDB service discovery.
@@ -18,47 +18,29 @@ RomM is a self-hosted ROM manager and player. The app packages stable RomM
 Install and start the official Home Assistant MariaDB app before starting
 RomM.
 
-### Endurain
+### RomM (edge)
 
-Endurain is a self-hosted fitness and activity tracker. The app packages stable
-Endurain 0.19.0 with:
+Pre-release builds of RomM, currently 5.5.0-beta.3, for trying new features
+before they reach the stable app. It uses its own `romm_edge` database,
+`/share/romm-edge` storage, and host port `8081`, so it can run alongside
+stable RomM. Never point it at the stable app's database or storage:
+pre-release migrations cannot be undone.
 
-- Activity imports, maps, statistics, goals, Garmin, and Strava support.
-- Private embedded PostgreSQL 18 and Valkey services.
-- All application and database state in one cold-backed-up app data directory.
-- Signed `amd64` and `aarch64` images published to GHCR.
+### Navidrome
 
-No separate database app is required. This is an unofficial package and is not
-sponsored or endorsed by the Endurain project.
+Navidrome is a self-hosted music server and streamer. The app packages stable
+Navidrome 0.65.0 with:
 
-### Reclaimerr
-
-Reclaimerr is a media-library reclaim and cleanup service. The app packages
-stable Reclaimerr 0.3.5 with:
-
-- Plex, Jellyfin, and Emby scanning with Radarr and Sonarr routing.
-- Candidate protection, approval, history, and scheduled task workflows.
-- Persistent SQLite state and generated secrets under `/data/reclaimerr`.
-- Read-write `/media` and `/share` access for configured path mappings and
-  cleanup actions.
-- Signed `amd64` and `aarch64` images published to GHCR.
-
-Automatic deletion is opt-in. This is an unofficial package and is not
-sponsored or endorsed by the Reclaimerr project.
-
-### Comicarr
-
-Comicarr is an automated comic book and manga manager. The app packages stable
-Comicarr 0.31.0 with:
-
-- ComicVine and Metron metadata, release searching, and download-client support.
-- Comic and manga imports, post-processing, renaming, and metadata tagging.
-- Persistent application state below `/data/comicarr`.
-- Read-write `/media` libraries and `/share/comicarr/downloads` storage.
+- A modern web player and a Subsonic/OpenSubsonic API for mobile and desktop
+  clients.
+- Read-only music libraries from `/media` or `/share`.
+- Private SQLite state, caches, and a generated password encryption key in the
+  app data directory with cold backups.
+- Optional advanced settings through `navidrome.toml`.
 - Signed `amd64` and `aarch64` images published to GHCR.
 
 This is an unofficial package and is not sponsored or endorsed by the
-Comicarr project.
+Navidrome project.
 
 ## Installation
 
@@ -66,11 +48,9 @@ Comicarr project.
 2. Open the repository menu and add:
    `https://github.com/rigerc/ha-apps-next`
 3. Select the app to install.
-4. For RomM only, install and start the official MariaDB app first.
-5. For Reclaimerr, review `/media` and `/share` path mappings and
-   external-service options before starting it.
-6. For Comicarr, keep libraries below `/media` and downloads below `/share`.
-7. Start the selected app and choose **Open Web UI**.
+4. For RomM or RomM (edge), install and start the official MariaDB app first.
+5. For Navidrome, put music below `/media/music` or set `music_folder`.
+6. Start the selected app and choose **Open Web UI**.
 
 See each app's documentation for storage, configuration, networking, backup,
 and upgrade details.
