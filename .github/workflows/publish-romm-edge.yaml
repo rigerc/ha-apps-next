@@ -70,12 +70,22 @@ jobs:
       - name: Normalize app metadata
         id: normalize
         shell: bash
+        # Pass the values through the environment so names containing shell
+        # syntax, such as parentheses, are never parsed as code.
+        env:
+          INFO_VERSION: ${{ steps.info.outputs.version }}
+          INFO_NAME: ${{ steps.info.outputs.name }}
+          INFO_DESCRIPTION: ${{ steps.info.outputs.description }}
+          INFO_URL: ${{ steps.info.outputs.url }}
         run: |
           set -euo pipefail
-          echo "version=${{ steps.info.outputs.version }}" >> "$GITHUB_OUTPUT"
-          echo "name=${{ steps.info.outputs.name }}" >> "$GITHUB_OUTPUT"
-          echo "description=${{ steps.info.outputs.description }}" >> "$GITHUB_OUTPUT"
-          echo "url=${{ steps.info.outputs.url }}" >> "$GITHUB_OUTPUT"
+          for key in version name description url; do
+            variable="INFO_${key^^}"
+            value="${!variable}"
+            value="${value#\"}"
+            value="${value%\"}"
+            printf '%s=%s\n' "${key}" "${value}" >> "$GITHUB_OUTPUT"
+          done
 
       - name: Prepare architecture matrix
         id: matrix
